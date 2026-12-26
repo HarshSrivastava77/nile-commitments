@@ -54,6 +54,8 @@ TABLE = [
     ("I promised Priya the roadmap by 12/01.", [NO_DATE], []),
     ("I might promise Priya the roadmap by 24 December.", [], ["hedged"]),
     ("Hopefully I will send Priya the roadmap by 24 December.", [], ["hedged"]),
+    ("Yesterday I promised Sam the deck.", [("self", "Sam", "deck", None)], []),
+    ("Finally I promised Sam the deck.", [], ["no_clear_promise"]),
     ("I never promised Priya the roadmap by 24 December.", [], ["negated"]),
     ("Did I promise Priya the roadmap by 24 December?", [], ["question"]),
     ("If Sam signs, I will send Priya the contract by 3 January.", [], ["conditional"]),

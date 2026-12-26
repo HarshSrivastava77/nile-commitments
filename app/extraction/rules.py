@@ -71,8 +71,10 @@ NOT_NAMES = frozenset(
 )
 
 _VERB = r"(?:send|share|give|deliver|email|show)"
+# Words that may come before "I". They are not part of the name.
+_OPENER = r"(?:Yesterday|Today|Also|And|But|So|Then)"
 _PROMISE = (
-    rf"(?P<promisor>{_NAME})"
+    rf"(?:{_OPENER},? (?=I\b))?(?P<promisor>{_NAME})"
     rf"(?:(?:['’]ll| will) {_VERB}|(?: have|['’]ve)? promised(?: to {_VERB})?) "
 )
 _DETERMINER = r"(?:the|a|an|my|our|his|her|their) "
@@ -161,6 +163,8 @@ def _is_believable(match: re.Match) -> bool:
     groups = match.groupdict()
     for role in ("promisor", "recipient"):
         words = (groups.get(role) or "").split()
+        if len(words) > 1 and "I" in words:
+            return False
         if any(word in NOT_NAMES or word.endswith(("'s", "’s")) for word in words):
             return False
     return not _SECOND_CLAUSE.search(groups.get("item") or "")
