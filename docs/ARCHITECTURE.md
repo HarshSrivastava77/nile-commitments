@@ -114,6 +114,22 @@ The brief query joins the original note with `revoked_at IS NULL` (so a revoked 
 the whole line) and ranks claims only among live notes (so a revoked correction falls back).
 Because every read applies this, there is no cache that could still show the claim.
 
+## Change feed
+
+`GET /changes?after=<cursor>` reads the `changes` rows above a per-user number. Each row is written
+in the same transaction as the change it describes, so a rejected write (for example a 412) leaves
+nothing behind.
+
+Why nothing is missed: a change number is `MAX(seq) + 1`, read while holding SQLite's single write
+lock, and the lock is held until commit. No second writer can take N+1 until N is committed or
+rolled back, so commit order always equals number order and a reader never sees a gap that fills in
+later. The slow-writer test pauses a writer between taking N and committing, and checks that readers
+see neither change while the second writer waits.
+
+A Postgres sequence would not give this for free: it hands out numbers at insert time, so a slow
+transaction can commit N after N+1 is visible, and a client that already moved past N+1 would never
+see N.
+
 ## What would change with Postgres
 
 - No single write lock. Confirm would rely on the unique constraints plus `INSERT ... ON CONFLICT`,

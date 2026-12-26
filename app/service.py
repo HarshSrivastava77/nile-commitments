@@ -1,5 +1,6 @@
 """Business rules, one function per use case. Routes call these, and these call the store."""
 
+import base64
 import hashlib
 import json
 import re
@@ -16,6 +17,7 @@ from app.schemas import ConfirmBody, CorrectionBody, PatchBody, parse_body
 FIELDS = ("promisor", "recipient", "item", "due_date")
 MAX_TEXT_LENGTH = 100_000
 MAX_KEY_LENGTH = 200
+DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE = 100, 500
 
 
 @dataclass(frozen=True)
@@ -188,7 +190,8 @@ def _save_candidates(
                 conn, candidate_id, name, found.value,
                 found.span.start, found.span.end, found.inferred,
             )  # fmt: skip
-        store.append_change(conn, user_id, "create", "candidate", candidate_id, {}, now)
+        detail = {"note_id": note_id}
+        store.append_change(conn, user_id, "create", "candidate", candidate_id, detail, now)
     store.mark_extracted(conn, user_id, note_id, now)
 
 
@@ -530,3 +533,55 @@ def revoke(db_path: str, user_id: str, note_id: str) -> dict:
         detail = {"commitments": [dict(row) for row in touched]}
         store.append_change(conn, user_id, "revoke", "note", note_id, detail, now)
     return {"id": note_id, "revoked_at": now}
+
+
+# Change feed
+
+
+def changes(db_path: str, user_id: str, after: str | None, limit: str | None) -> dict:
+    """This user's committed changes after a cursor, in order.
+
+    Nothing can be missed: a change number is taken while holding SQLite's only write lock and
+    that lock is kept until commit, so numbers become visible in exactly their order.
+    """
+    seq = 0 if after is None else _decode_cursor(after)
+    size = DEFAULT_PAGE_SIZE if limit is None else _page_size(limit)
+    with store.read_transaction(db_path) as conn:
+        if seq > store.newest_change(conn, user_id):
+            raise ApiError(400, "bad_cursor", "That cursor is not from this feed.")
+        rows = store.changes_after(conn, user_id, seq, size + 1)
+    page = rows[:size]
+    entries = [
+        {
+            "type": row["type"],
+            "entity": row["entity"],
+            "entity_id": row["entity_id"],
+            "detail": json.loads(row["detail"]),
+            "at": row["created_at"],
+        }
+        for row in page
+    ]
+    last = page[-1]["seq"] if page else seq  # with nothing new, the cursor stays where it is
+    return {"changes": entries, "next_cursor": _encode_cursor(last), "has_more": len(rows) > size}
+
+
+def _encode_cursor(seq: int) -> str:
+    return base64.urlsafe_b64encode(f"v1:{seq}".encode()).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> int:
+    """Accept only cursors in exactly the form this service writes them."""
+    try:
+        text = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode("ascii")
+        match = re.fullmatch(r"v1:([0-9]{1,18})", text)
+        if match and _encode_cursor(int(match.group(1))) == cursor:
+            return int(match.group(1))
+    except ValueError:
+        pass
+    raise ApiError(400, "bad_cursor", "That cursor is not from this feed.")
+
+
+def _page_size(limit: str) -> int:
+    if re.fullmatch(r"[0-9]{1,3}", limit) and 1 <= int(limit) <= MAX_PAGE_SIZE:
+        return int(limit)
+    raise ApiError(422, "invalid_limit", "limit must be a number from 1 to 500.")

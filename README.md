@@ -84,6 +84,7 @@ trusted, as the assignment asks for no auth. Errors look like
 | `POST /commitments/{id}/corrections` `{"candidate_id", "field"}` with `If-Match` | 200 with `ETag` | as PATCH |
 | `GET /brief?date=YYYY-MM-DD` | 200 | 422 |
 | `POST /notes/{id}/revoke` | 200, also when repeated | 404 |
+| `GET /changes?after=<cursor>&limit=` | 200 | 400 bad cursor, 422 bad limit |
 
 `GET /commitments/{id}` and `GET /notes/{id}` are two small additions the assignment does not
 list: one is needed to read a version for `If-Match`, the other to check a source. Every endpoint
@@ -102,6 +103,14 @@ answers 503 with `Retry-After` if the database stays locked for 10 seconds.
 | 7. No lost updates; stale write is 412 | `test_stale_write.py::test_stale_version_is_412_and_changes_nothing`, `::test_parallel_edits_of_one_version_have_one_winner` |
 | 8. Notes are untrusted input | `test_untrusted_notes.py::test_hostile_note_changes_no_state` |
 | 9. Cross-user isolation | `test_isolation.py::test_other_users_record_looks_exactly_like_a_missing_one`, `::test_every_record_lookup_is_scoped_to_its_user` |
+
+## Change feed (stretch)
+
+`GET /changes` returns the caller's committed changes (`create`, `confirm`, `correct`, `revoke`) in
+order, with an opaque `next_cursor` to pass back as `after`. It holds ids, field names and versions
+but no fact values, so a revoked fact cannot leak through it. Tests:
+`test_changes.py::test_slow_writer_cannot_be_overtaken` and
+`::test_polling_client_collects_every_change_in_order`.
 
 Run only the tests that race real server processes with `-m race`.
 

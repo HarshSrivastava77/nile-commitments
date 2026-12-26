@@ -8,4 +8,5 @@ Not done: there is no way to mark a task done, because the service has no eviden
 Simplified: "today" is the UTC date; a "later" note means added later, whatever its noted_on date.
 Simplified: X-User-Id is trusted (no auth); the brief is not paginated.
 Known limit: uvicorn --workers can stall requests on Windows, so tests run two separate server processes.
+Stretch: the change feed is done; it relies on SQLite's single write lock and would need a redesign on Postgres.
 Not verified: macOS. Developed on Windows; the README commands were also run in a Linux container.

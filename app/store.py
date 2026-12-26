@@ -359,3 +359,20 @@ def bump_commitments_citing(
         " RETURNING id, version",
         {"user_id": user_id, "note_id": note_id},
     ).fetchall()
+
+
+def newest_change(conn: sqlite3.Connection, user_id: str) -> int:
+    """The number of this user's latest committed change, or 0."""
+    return conn.execute(
+        "SELECT COALESCE(MAX(seq), 0) FROM changes WHERE user_id = ?", (user_id,)
+    ).fetchone()[0]
+
+
+def changes_after(
+    conn: sqlite3.Connection, user_id: str, seq: int, limit: int
+) -> list[sqlite3.Row]:
+    """The next committed changes of this user, oldest first."""
+    return conn.execute(
+        "SELECT * FROM changes WHERE user_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+        (user_id, seq, limit),
+    ).fetchall()

@@ -118,3 +118,13 @@ def revoke(
     note_id: str, user: str = Depends(current_user), db_path: str = Depends(database)
 ) -> dict:
     return service.revoke(db_path, user, note_id)
+
+
+@router.get("/changes")
+def changes(
+    after: str | None = None,
+    limit: str | None = None,
+    user: str = Depends(current_user),
+    db_path: str = Depends(database),
+) -> dict:
+    return service.changes(db_path, user, after, limit)
