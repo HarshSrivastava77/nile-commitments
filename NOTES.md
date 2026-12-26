@@ -1,7 +1,8 @@
 # Notes
 Happy with: a PATCH is saved as a note, so every claim has a source, with no special case anywhere.
 Would revisit: the extraction rules. They accept only a few English sentence shapes (promised / will send) and miss many real promises on purpose.
-Extraction used: hand-written rules, no model. Claude Code was used to help build this.
+Extraction used: hand-written rules; no model was run. Claude Code was used to help build this.
+Not verified: the optional Ollama path was tested only with a fake model (Ollama is not installed here).
 Not done: POST /notes has no idempotency key, so a retried request stores the note twice.
 Not done: the same promise in two notes gives two commitments; they are not merged.
 Not done: there is no way to mark a task done, because the service has no evidence of completion.

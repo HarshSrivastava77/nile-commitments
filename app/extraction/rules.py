@@ -63,7 +63,7 @@ _NAME_WORD = r"[A-ZÀ-ÖØ-Þ][\w'’-]*"
 _NAME = rf"{_NAME_WORD}(?: {_NAME_WORD})?"
 _PERSON = rf"(?:me|{_NAME})"
 # Capitalised words that are not a person we can name.
-_NOT_NAMES = frozenset(
+NOT_NAMES = frozenset(
     """We They He She It You This That These Those There Everyone Everybody Someone Somebody
     Who What Let The Also And But So Then Today Yesterday Tomorrow Monday Tuesday Wednesday
     Thursday Friday Saturday Sunday""".split()
@@ -152,6 +152,6 @@ def _is_believable(match: re.Match) -> bool:
     groups = match.groupdict()
     for role in ("promisor", "recipient"):
         words = (groups.get(role) or "").split()
-        if any(word in _NOT_NAMES or word.endswith(("'s", "’s")) for word in words):
+        if any(word in NOT_NAMES or word.endswith(("'s", "’s")) for word in words):
             return False
     return not _SECOND_CLAUSE.search(groups.get("item") or "")

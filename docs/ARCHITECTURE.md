@@ -15,6 +15,9 @@ flowchart TD
 checks those imports. Extraction returns only character positions; the service cuts each value out
 of the note with `text[start:end]`, so a value that is not in the note cannot appear.
 
+With `EXTRACTOR=ollama`, `extraction/model.py` also asks a local model for quotes. It is called
+between two transactions, never while the write lock is held.
+
 ## Data model
 
 ```mermaid

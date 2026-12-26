@@ -11,7 +11,7 @@ from datetime import date
 
 from app import clock, store
 from app.errors import ApiError, not_found
-from app.extraction import dates, rules
+from app.extraction import dates, model, rules
 from app.schemas import ConfirmBody, CorrectionBody, PatchBody, parse_body
 
 FIELDS = ("promisor", "recipient", "item", "due_date")
@@ -148,19 +148,30 @@ def _plain_value(name: str, quote: str) -> str:
 
 def extract(db_path: str, user_id: str, note_id: str) -> dict:
     """Suggest candidates. Repeating the call returns the same candidates with the same ids."""
-    with store.write_transaction(db_path) as conn:
+    # A model call can be slow, so it happens before the write lock is taken.
+    with store.read_transaction(db_path) as conn:
         note = _load_note(conn, user_id, note_id)
         _require_live(note)
+    first_time = note["kind"] == "meeting" and note["extracted_at"] is None
+    suggestions = model.suggest(note["text"]) if first_time else []
+
+    with store.write_transaction(db_path) as conn:
+        note = _load_note(conn, user_id, note_id)
+        _require_live(note)  # it may have been revoked while the model was thinking
         findings = []
         if note["kind"] == "meeting":  # edit notes are records of a PATCH, not meetings
             noted_on = date.fromisoformat(note["noted_on"])
-            findings = interpret(note["text"], noted_on, rules.find_sentences(note["text"]))
+            sentences = rules.find_sentences(note["text"])
+            sentences = model.merge(note["text"], sentences, suggestions)
+            findings = interpret(note["text"], noted_on, sentences)
             if note["extracted_at"] is None:
                 _save_candidates(conn, user_id, note_id, findings)
         candidates = [
             _candidate_view(conn, user_id, note, row)
             for row in store.candidates_for_note(conn, user_id, note_id)
         ]
+    # A sentence that became a candidate (perhaps through the model) is not listed as rejected.
+    taken = {(c["source"]["start"], c["source"]["end"]) for c in candidates}
     rejected = [
         {
             "status": "unknown",
@@ -168,7 +179,7 @@ def extract(db_path: str, user_id: str, note_id: str) -> dict:
             "source": source_view(note_id, note["text"], finding.span.start, finding.span.end),
         }
         for finding in findings
-        if finding.kind == "not_commitment"
+        if finding.kind == "not_commitment" and (finding.span.start, finding.span.end) not in taken
     ]
     return {"note_id": note_id, "candidates": candidates, "not_commitments": rejected}
 

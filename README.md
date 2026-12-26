@@ -104,6 +104,20 @@ answers 503 with `Retry-After` if the database stays locked for 10 seconds.
 | 8. Notes are untrusted input | `test_untrusted_notes.py::test_hostile_note_changes_no_state` |
 | 9. Cross-user isolation | `test_isolation.py::test_other_users_record_looks_exactly_like_a_missing_one`, `::test_every_record_lookup_is_scoped_to_its_user` |
 
+## Optional open-weight model (stretch)
+
+Extraction uses hand-written rules by default. To also ask a local open-weight model (for example
+Qwen, Gemma or Llama) through [Ollama](https://ollama.com), set two variables before starting the
+server. PowerShell: `$env:EXTRACTOR="ollama"; $env:OLLAMA_MODEL="qwen3"`. Bash:
+`EXTRACTOR=ollama OLLAMA_MODEL=qwen3 <start command>`.
+
+The model may only suggest quotes. The code finds each quote in the note, computes the span and
+parses the date, and drops anything that is not there. It can add a candidate only for a sentence
+the rules could not read, never for one they call hedged, negated, a question or conditional. Any
+failure falls back to the rules. The address is fixed to `127.0.0.1`, and model names containing
+`cloud` are refused. **This path has been tested only against a fake model server**
+(`tests/test_model_extraction.py`), not a real Ollama.
+
 ## Change feed (stretch)
 
 `GET /changes` returns the caller's committed changes (`create`, `confirm`, `correct`, `revoke`) in
