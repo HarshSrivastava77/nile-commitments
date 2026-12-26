@@ -1,5 +1,7 @@
 """Business rules, one function per use case. Routes call these, and these call the store."""
 
+import hashlib
+import json
 import re
 import secrets
 import sqlite3
@@ -9,9 +11,11 @@ from datetime import date
 from app import clock, store
 from app.errors import ApiError, not_found
 from app.extraction import dates, rules
+from app.schemas import ConfirmBody, parse_body
 
 FIELDS = ("promisor", "recipient", "item", "due_date")
 MAX_TEXT_LENGTH = 100_000
+MAX_KEY_LENGTH = 200
 
 
 @dataclass(frozen=True)
@@ -206,3 +210,147 @@ def _candidate_view(
         ),
         "fields": {name: found.get(name, UNKNOWN_FIELD) for name in names},
     }
+
+
+# Commitments
+
+
+def _load_commitment(conn: sqlite3.Connection, user_id: str, commitment_id: str) -> sqlite3.Row:
+    commitment = store.get_commitment(conn, user_id, commitment_id)
+    if commitment is None:
+        raise not_found()
+    return commitment
+
+
+def _task_view(task: sqlite3.Row, fields: dict) -> dict:
+    """The title is built from live values on every read, so it can never be out of date."""
+    promisor, recipient = fields["promisor"]["value"], fields["recipient"]["value"]
+    other = promisor if recipient == "self" else recipient
+    title = " ".join(["Follow up"] + ([f"with {other}"] if other else []))
+    if fields["item"]["value"]:
+        title += f": {fields['item']['value']}"
+    return {"id": task["id"], "status": task["status"], "title": title}
+
+
+def _commitment_view(
+    conn: sqlite3.Connection,
+    user_id: str,
+    commitment: sqlite3.Row,
+    claims: list[sqlite3.Row],
+) -> dict:
+    """A commitment as its live evidence supports it. With no evidence it is unknown."""
+    texts: dict[str, str] = {}
+
+    def source(note_id: str, start: int, end: int) -> dict:
+        if note_id not in texts:
+            texts[note_id] = store.get_note(conn, user_id, note_id)["text"]
+        return source_view(note_id, texts[note_id], start, end)
+
+    fields = dict.fromkeys(FIELDS, UNKNOWN_FIELD)
+    for claim in claims:
+        evidence = source(claim["note_id"], claim["span_start"], claim["span_end"])
+        fields[claim["field"]] = field_view(
+            claim["value"], "confirmed", bool(claim["inferred"]), evidence
+        )
+    promise = None
+    if claims:  # no live claims means the original note is revoked
+        candidate = store.get_candidate(conn, user_id, commitment["candidate_id"])
+        promise = source(candidate["note_id"], candidate["span_start"], candidate["span_end"])
+    return {
+        "id": commitment["id"],
+        "version": commitment["version"],
+        "status": "confirmed" if claims else "unknown",
+        "source": promise,
+        "fields": fields,
+        "task": _task_view(store.get_task(conn, user_id, commitment["id"]), fields),
+    }
+
+
+def _read_commitment(conn: sqlite3.Connection, user_id: str, commitment_id: str) -> dict:
+    commitment = _load_commitment(conn, user_id, commitment_id)
+    claims = store.live_claims(conn, user_id, commitment_id)
+    return _commitment_view(conn, user_id, commitment, claims)
+
+
+# Confirm
+
+
+def confirm(
+    db_path: str, user_id: str, candidate_id: str, key: str | None, raw_body: bytes
+) -> tuple[dict, bool]:
+    """Turn a candidate into one commitment and one task. Return (commitment, was_replayed).
+
+    Everything happens in one write transaction, so two requests can never both see
+    "not confirmed yet". The key is checked before the body is validated: a reused key with
+    a different body is a conflict, however bad that body is.
+    """
+    if key is None or not key.strip() or len(key) > MAX_KEY_LENGTH:
+        raise ApiError(
+            400, "missing_idempotency_key", "Send an Idempotency-Key of 1 to 200 characters."
+        )
+    request_hash = _request_hash(candidate_id, raw_body)
+    with store.write_transaction(db_path) as conn:
+        used = store.get_idempotency_key(conn, user_id, key)
+        if used is not None:
+            if used["request_hash"] != request_hash:
+                raise ApiError(
+                    409, "idempotency_conflict", "This key was used for a different request."
+                )
+            return _read_commitment(conn, user_id, used["commitment_id"]), True
+        candidate = store.get_candidate(conn, user_id, candidate_id)
+        if candidate is None:
+            raise not_found()
+        _require_live(_load_note(conn, user_id, candidate["note_id"]))
+        commitment_id = _create_commitment(conn, user_id, candidate, key, request_hash, raw_body)
+        return _read_commitment(conn, user_id, commitment_id), False
+
+
+def _request_hash(candidate_id: str, raw_body: bytes) -> str:
+    """A fingerprint of the request. Key order and spacing in the JSON do not matter."""
+    try:
+        body = json.loads(raw_body) if raw_body.strip() else {}
+        canonical = json.dumps([candidate_id, body], sort_keys=True)
+    except (ValueError, RecursionError):
+        canonical = json.dumps([candidate_id, "not json", raw_body.hex()])
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _create_commitment(
+    conn: sqlite3.Connection,
+    user_id: str,
+    candidate: sqlite3.Row,
+    key: str,
+    request_hash: str,
+    raw_body: bytes,
+) -> str:
+    seen = parse_body(ConfirmBody, raw_body if raw_body.strip() else b"{}")
+    if candidate["kind"] != "commitment":
+        raise ApiError(409, "not_a_commitment", "A correction is applied, not confirmed.")
+    found = {row["field"]: row for row in store.candidate_fields(conn, user_id, candidate["id"])}
+    for name, value in seen.model_dump(exclude_unset=True).items():
+        if value != (found[name]["value"] if name in found else None):
+            raise ApiError(
+                409, "candidate_mismatch", "The body differs from the candidate. Use PATCH."
+            )
+    existing = store.commitment_for_candidate(conn, user_id, candidate["id"])
+    if existing is not None:
+        raise ApiError(
+            409,
+            "already_confirmed",
+            "This candidate is already confirmed.",
+            extra={"commitment_id": existing["id"]},
+        )
+    commitment_id, task_id, now = new_id("com"), new_id("task"), clock.now()
+    store.insert_commitment(
+        conn, commitment_id, user_id, candidate["id"], candidate["note_id"], now
+    )
+    for name, row in found.items():
+        store.insert_claim(
+            conn, commitment_id, user_id, name, 1, row["value"], "confirm",
+            candidate["note_id"], row["span_start"], row["span_end"], row["inferred"],
+        )  # fmt: skip
+    store.insert_task(conn, task_id, user_id, commitment_id, now)
+    store.insert_idempotency_key(conn, user_id, key, request_hash, commitment_id, task_id, now)
+    detail = {"version": 1, "candidate_id": candidate["id"], "task_id": task_id}
+    store.append_change(conn, user_id, "confirm", "commitment", commitment_id, detail, now)
+    return commitment_id

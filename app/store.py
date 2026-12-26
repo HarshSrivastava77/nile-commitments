@@ -184,3 +184,148 @@ def candidate_fields(
         " WHERE c.user_id = ? AND f.candidate_id = ?",
         (user_id, candidate_id),
     ).fetchall()
+
+
+def get_candidate(conn: sqlite3.Connection, user_id: str, candidate_id: str) -> sqlite3.Row | None:
+    """One candidate of this user, or None."""
+    return conn.execute(
+        "SELECT * FROM candidates WHERE user_id = ? AND id = ?", (user_id, candidate_id)
+    ).fetchone()
+
+
+# Idempotency keys
+
+
+def get_idempotency_key(conn: sqlite3.Connection, user_id: str, key: str) -> sqlite3.Row | None:
+    """What this user's key was used for, or None."""
+    return conn.execute(
+        "SELECT * FROM idempotency_keys WHERE user_id = ? AND key = ?", (user_id, key)
+    ).fetchone()
+
+
+def insert_idempotency_key(
+    conn: sqlite3.Connection,
+    user_id: str,
+    key: str,
+    request_hash: str,
+    commitment_id: str,
+    task_id: str,
+    created_at: str,
+) -> None:
+    """Remember a successful confirm."""
+    conn.execute(
+        "INSERT INTO idempotency_keys"
+        " (user_id, key, request_hash, commitment_id, task_id, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (user_id, key, request_hash, commitment_id, task_id, created_at),
+    )
+
+
+# Commitments, claims and tasks
+
+
+def insert_commitment(
+    conn: sqlite3.Connection,
+    commitment_id: str,
+    user_id: str,
+    candidate_id: str,
+    origin_note_id: str,
+    created_at: str,
+) -> None:
+    """Add a commitment at version 1."""
+    conn.execute(
+        "INSERT INTO commitments"
+        " (id, user_id, candidate_id, origin_note_id, version, created_at)"
+        " VALUES (?, ?, ?, ?, 1, ?)",
+        (commitment_id, user_id, candidate_id, origin_note_id, created_at),
+    )
+
+
+def get_commitment(
+    conn: sqlite3.Connection, user_id: str, commitment_id: str
+) -> sqlite3.Row | None:
+    """One commitment of this user, or None."""
+    return conn.execute(
+        "SELECT * FROM commitments WHERE user_id = ? AND id = ?", (user_id, commitment_id)
+    ).fetchone()
+
+
+def commitment_for_candidate(
+    conn: sqlite3.Connection, user_id: str, candidate_id: str
+) -> sqlite3.Row | None:
+    """The commitment a candidate was already confirmed into, or None."""
+    return conn.execute(
+        "SELECT * FROM commitments WHERE user_id = ? AND candidate_id = ?",
+        (user_id, candidate_id),
+    ).fetchone()
+
+
+def insert_claim(
+    conn: sqlite3.Connection,
+    commitment_id: str,
+    user_id: str,
+    field: str,
+    version: int,
+    value: str,
+    origin: str,
+    note_id: str,
+    span_start: int,
+    span_end: int,
+    inferred: bool,
+) -> None:
+    """Append one value of one field, with its evidence."""
+    conn.execute(
+        "INSERT INTO claims (commitment_id, user_id, field, version, value, origin,"
+        " note_id, span_start, span_end, inferred) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            commitment_id, user_id, field, version, value, origin,
+            note_id, span_start, span_end, int(inferred),
+        ),
+    )  # fmt: skip
+
+
+def insert_task(
+    conn: sqlite3.Connection, task_id: str, user_id: str, commitment_id: str, created_at: str
+) -> None:
+    """Add the follow-up task of a commitment."""
+    conn.execute(
+        "INSERT INTO tasks (id, user_id, commitment_id, created_at) VALUES (?, ?, ?, ?)",
+        (task_id, user_id, commitment_id, created_at),
+    )
+
+
+def get_task(conn: sqlite3.Connection, user_id: str, commitment_id: str) -> sqlite3.Row:
+    """The follow-up task of a commitment."""
+    return conn.execute(
+        "SELECT * FROM tasks WHERE user_id = ? AND commitment_id = ?", (user_id, commitment_id)
+    ).fetchone()
+
+
+def live_claims(
+    conn: sqlite3.Connection, user_id: str, commitment_id: str | None = None
+) -> list[sqlite3.Row]:
+    """The current evidence: for each field, the newest claim whose note is not revoked.
+
+    A commitment whose original note is revoked returns no rows at all, even if a later
+    correction is still live.
+    """
+    return conn.execute(
+        """
+        WITH live AS (
+          SELECT c.*, ROW_NUMBER() OVER (
+                   PARTITION BY c.commitment_id, c.field ORDER BY c.version DESC) AS rank
+          FROM claims c
+          JOIN notes n ON n.user_id = c.user_id AND n.id = c.note_id
+          WHERE c.user_id = :user_id AND n.revoked_at IS NULL
+        )
+        SELECT live.* FROM commitments m
+        JOIN notes origin ON origin.user_id = m.user_id
+                         AND origin.id = m.origin_note_id
+                         AND origin.revoked_at IS NULL
+        JOIN live ON live.commitment_id = m.id AND live.rank = 1
+        WHERE m.user_id = :user_id
+          AND (:commitment_id IS NULL OR m.id = :commitment_id)
+        ORDER BY m.created_at, m.id
+        """,
+        {"user_id": user_id, "commitment_id": commitment_id},
+    ).fetchall()
