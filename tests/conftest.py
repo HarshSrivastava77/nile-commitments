@@ -22,8 +22,8 @@ def db_path(tmp_path: Path) -> str:
 
 @pytest.fixture
 def live_server(tmp_path: Path) -> Iterator[LiveServer]:
-    """A real Uvicorn server with two worker processes."""
-    with LiveServer(tmp_path, workers=2) as server:
+    """Two real server processes over one database."""
+    with LiveServer(tmp_path, processes=2) as server:
         yield server
 
 

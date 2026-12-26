@@ -13,8 +13,8 @@ def race(server: LiveServer, key_for) -> list:
         candidate = User(client, "alice").candidate()
 
         def confirm(index: int):
-            # A separate connection each, so the requests can reach different workers.
-            with httpx.Client(base_url=server.url, timeout=30) as own:
+            # Half of the requests go to each server process.
+            with httpx.Client(base_url=server.url_for(index), timeout=30) as own:
                 return User(own, "alice").post(
                     f"/candidates/{candidate}/confirm",
                     headers={"Idempotency-Key": key_for(index)},

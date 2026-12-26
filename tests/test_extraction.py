@@ -218,7 +218,12 @@ def test_extracting_twice_returns_the_same_ids(alice: User, db_path: str) -> Non
 def test_parallel_extraction_makes_one_set_of_candidates(live_server: LiveServer) -> None:
     with httpx.Client(base_url=live_server.url, timeout=30) as client:
         note_id = User(client, "alice").add_note()
-        results = in_parallel(20, lambda _: User(client, "alice").extract(note_id))
+
+        def extract(index: int) -> dict:
+            with httpx.Client(base_url=live_server.url_for(index), timeout=30) as own:
+                return User(own, "alice").extract(note_id)
+
+        results = in_parallel(20, extract)
     assert all(result == results[0] for result in results)
     assert count_rows(live_server.db_path, "candidates") == 1
 
