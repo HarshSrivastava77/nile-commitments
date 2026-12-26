@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from app import store
+from app import api, store
 from app.errors import ApiError
 
 
@@ -20,6 +20,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
     app.add_exception_handler(ApiError, _api_error)
     app.add_exception_handler(HTTPException, _http_error)
     app.add_exception_handler(sqlite3.OperationalError, _database_error)
+    app.include_router(api.router)
     return app
 
 
