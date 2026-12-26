@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.db*
+NILE Intern Take-Home Assessment.pdf
+NILE_Intern_Take-Home_Assessment.pdf
+PLAYBOOK.md
