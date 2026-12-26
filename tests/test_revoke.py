@@ -107,6 +107,7 @@ def test_revoking_an_edit_note_brings_back_the_earlier_value(alice: User) -> Non
     assert line["version"] == 3
 
 
+@pytest.mark.race
 def test_revoke_racing_with_confirm_and_edit_leaves_nothing_visible(
     live_server: LiveServer,
 ) -> None:

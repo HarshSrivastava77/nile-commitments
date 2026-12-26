@@ -3,9 +3,12 @@
 from collections import Counter
 
 import httpx
+import pytest
 
 from tests.helpers import User, count_rows, in_parallel
 from tests.live_server import LiveServer
+
+pytestmark = pytest.mark.race
 
 
 def race(server: LiveServer, key_for) -> list:

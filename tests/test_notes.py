@@ -3,6 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from app import store
 from tests.helpers import User
 
 AWKWARD_TEXT = "  🚀 Zoë said:\r\n\r\n\tI  promised\u00a0Priya   e\u0301 \x00 done.  \n"
@@ -48,3 +49,13 @@ def test_every_request_needs_a_user(client: TestClient, headers: dict) -> None:
     ]:
         response = client.request(method, url, headers=headers, content=b"not json")
         assert response.status_code == 401, url
+
+
+def test_database_locked_past_the_timeout_is_503(
+    alice: User, db_path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(store, "BUSY_TIMEOUT_SECONDS", 0.1)
+    with store.write_transaction(db_path):
+        response = alice.post("/notes", json={"text": "hello"})
+    assert (response.status_code, response.headers["retry-after"]) == (503, "1")
+    assert response.json()["error"]["code"] == "busy"

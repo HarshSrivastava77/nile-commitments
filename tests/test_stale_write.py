@@ -87,6 +87,7 @@ def test_commitment_from_a_revoked_note_cannot_be_edited(alice: User, db_path: s
     assert (response.status_code, response.json()["error"]["code"]) == (409, "note_revoked")
 
 
+@pytest.mark.race
 def test_parallel_edits_of_one_version_have_one_winner(live_server: LiveServer) -> None:
     with httpx.Client(base_url=live_server.url, timeout=30) as client:
         alice = User(client, "alice")
@@ -104,6 +105,7 @@ def test_parallel_edits_of_one_version_have_one_winner(live_server: LiveServer) 
     assert saved["version"] == 2
 
 
+@pytest.mark.race
 def test_writers_that_reread_and_retry_all_get_saved_in_order(live_server: LiveServer) -> None:
     with httpx.Client(base_url=live_server.url, timeout=30) as client:
         commitment = User(client, "alice").commitment()

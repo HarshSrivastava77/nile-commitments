@@ -215,6 +215,7 @@ def test_extracting_twice_returns_the_same_ids(alice: User, db_path: str) -> Non
     assert count_rows(db_path, "candidates") == 1
 
 
+@pytest.mark.race
 def test_parallel_extraction_makes_one_set_of_candidates(live_server: LiveServer) -> None:
     with httpx.Client(base_url=live_server.url, timeout=30) as client:
         note_id = User(client, "alice").add_note()
