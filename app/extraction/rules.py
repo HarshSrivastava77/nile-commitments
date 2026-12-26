@@ -53,7 +53,7 @@ _NOT_A_PROMISE = [
         "hedged",
         re.compile(
             r"(?i:\b(?:might|maybe|perhaps|possibly|probably|could|should|would|hope|hoping|try"
-            r"|think|consider|tentatively|not sure|plan to|planning to)\b)"
+            r"|think|consider|hopefully|tentatively|not sure|plan to|planning to)\b)"
             # "may" is a hedge, but "3 May" and "3 may" are dates.
             r"|(?<!\d )(?<!\d(?:st|nd|rd|th) )\bmay\b|\bMay be\b"
         ),
