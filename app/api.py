@@ -51,7 +51,9 @@ def extract(
     return service.extract(db_path, user, note_id)
 
 
-def commitment_response(commitment: dict, status: int = 200, headers: dict | None = None):
+def commitment_response(
+    commitment: dict, status: int = 200, headers: dict | None = None
+) -> JSONResponse:
     """A commitment with its version as the ETag, ready to send back in If-Match."""
     headers = {"ETag": f'"{commitment["version"]}"', **(headers or {})}
     return JSONResponse(commitment, status_code=status, headers=headers)

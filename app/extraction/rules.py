@@ -8,7 +8,7 @@ positions are returned: values are always cut from the note itself.
 import re
 from dataclasses import dataclass, field
 
-from app.extraction.dates import DATE_PATTERN
+from app.extraction.dates import DATE_PATTERN, MONTH_NUMBERS
 
 
 @dataclass(frozen=True)
@@ -29,7 +29,8 @@ class Sentence:
     reason: str = ""  # why it is not a commitment
 
 
-_SENTENCE_END = re.compile(r"""[.!?]+["'”’)\]]*(?=\s|$)|[\r\n]+|$""")
+# The lookbehind makes a long run of "!!!" scanned once, not once from every position in it.
+_SENTENCE_END = re.compile(r"""(?<![.!?])[.!?]+["'”’)\]]*(?=\s|$)|[\r\n]+|$""")
 
 # Checked in this order, before any promise shape is tried.
 _NOT_A_PROMISE = [
@@ -78,11 +79,17 @@ _DETERMINER = r"(?:the|a|an|my|our|his|her|their) "
 _ITEM = r"(?P<item>\w[\w'’&-]*(?: [\w'’&-]+){0,7}?)"
 _WEEKDAY = r"(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day"
 # A time we recognise but will not turn into a date. It keeps such words out of the item.
+_MONTH_NAME = "|".join(MONTH_NUMBERS)
 _VAGUE_TIME = (
     r"(?:(?:by|before) [\w /:.,-]+"
     rf"|on (?:\d|{_WEEKDAY})[\w /:.,-]*"
     r"|in (?:a|an|one|two|three|\d+) \w+"
-    rf"|(?:next|this) \w+|tomorrow|tonight|today|soon|later|{_WEEKDAY})"
+    rf"|in (?:{_MONTH_NAME}|the (?:morning|afternoon|evening))"
+    rf"|for (?:{_WEEKDAY}|{_MONTH_NAME})"
+    r"|(?:for |in )?(?:next|this|last) \w+"
+    rf"|{DATE_PATTERN}"
+    r"|tomorrow|tonight|today|yesterday|soon|later|earlier|again|asap|ASAP|EOD|eod"
+    rf"|{_WEEKDAY})"
 )
 _WHEN = rf"(?: (?:by|before) (?P<due_date>{DATE_PATTERN})| {_VAGUE_TIME})?"
 
@@ -93,7 +100,9 @@ _COMMITMENT_SHAPES = [
     re.compile(rf"{_PROMISE}(?:{_DETERMINER})?{_ITEM} to (?P<recipient>{_PERSON}){_WHEN}"),
 ]
 # Words that show the "item" swallowed a second clause.
-_SECOND_CLAUSE = re.compile(r"\b(?:but|because|so|then|which|who|will|promised)\b|\band [A-Z]")
+_SECOND_CLAUSE = re.compile(
+    r"\b(?:but|because|so|then|which|who|will|promised|is|are|was|were|has|have|had)\b|\band [A-Z]"
+)
 
 _CORRECTION_PREFIX = r"(?:Correction|Update) ?[:,-] ?"
 _CORRECTION_SHAPES = [

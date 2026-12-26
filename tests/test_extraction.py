@@ -1,11 +1,13 @@
 """E2, I1: extraction suggests facts with exact spans and confirms nothing."""
 
 import ast
+import time
 from pathlib import Path
 
 import httpx
 import pytest
 
+from app.extraction import rules
 from tests.helpers import EXAMPLE, User, count_rows, in_parallel
 from tests.live_server import LiveServer
 
@@ -126,6 +128,13 @@ def test_example_note(alice: User) -> None:
         ("I promised Priya the roadmap by Friday.", "roadmap", None),
         ("I promised Priya the roadmap on 24 December.", "roadmap", None),
         ("I promised Priya the roadmap by 24 December or 3 January.", "roadmap", None),
+        ("I promised Priya the roadmap yesterday.", "roadmap", None),
+        ("I promised Priya the roadmap last week.", "roadmap", None),
+        ("I promised Priya the roadmap for Monday.", "roadmap", None),
+        ("I promised Priya the roadmap 24 December.", "roadmap", None),
+        ("I promised Priya the roadmap in January.", "roadmap", None),
+        ("I promised Priya the roadmap in the morning.", "roadmap", None),
+        ("I'll send Sam the deck asap.", "deck", None),
         ("I promised Priya the roadmap by December 24th, 2026.", "roadmap", "2026-12-24"),
         ("- I will send Sam the report on pricing by 3 May", "report on pricing", "2027-05-03"),
     ],
@@ -166,6 +175,7 @@ def test_positions_count_code_points(alice: User) -> None:
         ("We will send Priya the roadmap.", "no_clear_promise"),
         ("Yesterday Priya promised me the budget.", "no_clear_promise"),
         ("I promised Priya the roadmap and Sam the budget.", "no_clear_promise"),
+        ("I promised Priya the roadmap was done.", "no_clear_promise"),
         ("I promised Priya the roadmap, but that was last year.", "no_clear_promise"),
     ],
 )
@@ -243,3 +253,11 @@ def test_extraction_package_cannot_reach_state() -> None:
             for name in imported:
                 assert not name.startswith(("app.store", "app.service", "sqlite3")), path.name
                 assert name != "app" and name != "app.api", path.name
+
+
+@pytest.mark.parametrize("mark", ["!", ".", "?"])
+def test_a_long_run_of_punctuation_is_read_quickly(mark: str) -> None:
+    """A slow pattern here would hold the write lock and block every other writer."""
+    start = time.perf_counter()
+    rules.find_sentences(mark * 100_000 + "x")
+    assert time.perf_counter() - start < 5
