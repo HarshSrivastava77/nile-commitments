@@ -67,6 +67,12 @@ Spans are Python string positions (Unicode code points), start included and end 
 `text[start:end]` is exactly the quote. `scripts/demo.py` runs this story, then corrects the date,
 tries a stale edit and revokes the note.
 
+**How to write a correction.** Post a later note that starts with `Correction:` or `Update:`, for
+example `Correction: Priya's roadmap is now due 28 December.` The words `is due`, `due date is` and
+`moved to` also work, as do `item is now ...` and `recipient is now ...`. Extract it, then send its
+`candidate_id` and the field name to `POST /commitments/{id}/corrections`. Corrections written in
+other ways are not recognised; use `PATCH` for those.
+
 ## Endpoints
 
 Every request needs an `X-User-Id` header (401 without it). There is no login: the header is

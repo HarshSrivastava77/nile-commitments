@@ -87,7 +87,7 @@ _VAGUE_TIME = (
     rf"|on (?:\d|{_WEEKDAY})[\w /:.,-]*"
     r"|in (?:a|an|one|two|three|\d+) \w+"
     rf"|in (?:{_MONTH_NAME}|the (?:morning|afternoon|evening))"
-    rf"|for (?:{_WEEKDAY}|{_MONTH_NAME})"
+    rf"|for (?:{_WEEKDAY}|{_MONTH_NAME}|{DATE_PATTERN})"
     r"|(?:for |in )?(?:next|this|last) \w+"
     rf"|{DATE_PATTERN}"
     r"|tomorrow|tonight|today|yesterday|soon|later|earlier|again|asap|ASAP|EOD|eod"
@@ -109,7 +109,7 @@ _SECOND_CLAUSE = re.compile(
 _CORRECTION_PREFIX = r"(?:Correction|Update) ?[:,-] ?"
 _CORRECTION_SHAPES = [
     re.compile(
-        rf"{_CORRECTION_PREFIX}[^:]*?\b(?:now due|due date is now|moved to)"
+        rf"{_CORRECTION_PREFIX}[^:]*?\b(?:due|due date is|due date is now|moved to)"
         rf"(?: on| by)? (?P<due_date>{DATE_PATTERN})"
     ),
     re.compile(rf"{_CORRECTION_PREFIX}[^:]*?\brecipient is now (?P<recipient>{_PERSON})"),

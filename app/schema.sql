@@ -78,6 +78,8 @@ CREATE TABLE IF NOT EXISTS claims (
   FOREIGN KEY (user_id, commitment_id) REFERENCES commitments (user_id, id),
   FOREIGN KEY (user_id, note_id)       REFERENCES notes (user_id, id)
 );
+-- The brief and revoke look claims up by user and note.
+CREATE INDEX IF NOT EXISTS claims_by_user_note ON claims (user_id, note_id);
 -- One follow-up task per commitment. 'open' is the only status: nothing proves completion.
 CREATE TABLE IF NOT EXISTS tasks (
   id            TEXT PRIMARY KEY,

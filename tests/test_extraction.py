@@ -56,6 +56,7 @@ TABLE = [
     ("Hopefully I will send Priya the roadmap by 24 December.", [], ["hedged"]),
     ("Yesterday I promised Sam the deck.", [("self", "Sam", "deck", None)], []),
     ("Finally I promised Sam the deck.", [], ["no_clear_promise"]),
+    ("I promised Priya the roadmap for 24 December.", [NO_DATE], []),
     ("I never promised Priya the roadmap by 24 December.", [], ["negated"]),
     ("Did I promise Priya the roadmap by 24 December?", [], ["question"]),
     ("If Sam signs, I will send Priya the contract by 3 January.", [], ["conditional"]),
@@ -264,3 +265,17 @@ def test_a_long_run_of_punctuation_is_read_quickly(mark: str) -> None:
     start = time.perf_counter()
     rules.find_sentences(mark * 100_000 + "x")
     assert time.perf_counter() - start < 5
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Correction: Priya's roadmap is due 28 December.",
+        "Correction: due date is 28 December.",
+        "Update: the roadmap moved to 28 December.",
+    ],
+)
+def test_ways_to_write_a_date_correction(alice: User, text: str) -> None:
+    (candidate,) = run(alice, text)["candidates"]
+    assert candidate["kind"] == "correction"
+    assert values(candidate) == {"due_date": "2026-12-28"}
