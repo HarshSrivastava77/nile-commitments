@@ -102,3 +102,19 @@ def apply_correction(
     return commitment_response(
         service.apply_correction(db_path, user, commitment_id, if_match, raw)
     )
+
+
+@router.get("/brief")
+def brief(
+    date: str | None = None,
+    user: str = Depends(current_user),
+    db_path: str = Depends(database),
+) -> dict:
+    return service.brief(db_path, user, date)
+
+
+@router.post("/notes/{note_id}/revoke")
+def revoke(
+    note_id: str, user: str = Depends(current_user), db_path: str = Depends(database)
+) -> dict:
+    return service.revoke(db_path, user, note_id)

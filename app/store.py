@@ -340,3 +340,22 @@ def bump_version(
         (commitment_id, user_id, expected_version),
     )
     return cursor.rowcount == 1
+
+
+def revoke_note(conn: sqlite3.Connection, user_id: str, note_id: str, at: str) -> None:
+    """Mark a live note as revoked. A trigger makes sure it can never be undone."""
+    conn.execute(
+        "UPDATE notes SET revoked_at = ? WHERE user_id = ? AND id = ?", (at, user_id, note_id)
+    )
+
+
+def bump_commitments_citing(
+    conn: sqlite3.Connection, user_id: str, note_id: str
+) -> list[sqlite3.Row]:
+    """Raise the version of every commitment with a claim from this note; return them."""
+    return conn.execute(
+        "UPDATE commitments SET version = version + 1 WHERE user_id = :user_id AND id IN"
+        " (SELECT commitment_id FROM claims WHERE user_id = :user_id AND note_id = :note_id)"
+        " RETURNING id, version",
+        {"user_id": user_id, "note_id": note_id},
+    ).fetchall()

@@ -46,14 +46,26 @@ class User:
         """Store a note and return the id of its first candidate."""
         return self.extract(self.add_note(text))["candidates"][0]["id"]
 
+    def confirm(self, candidate_id: str, key: str) -> dict:
+        response = self.post(
+            f"/candidates/{candidate_id}/confirm", headers={"Idempotency-Key": key}
+        )
+        assert response.status_code in (200, 201), response.text
+        return response.json()
+
     def commitment(self, text: str = EXAMPLE) -> dict:
         """Store a note and confirm its first candidate."""
         candidate = self.candidate(text)
-        response = self.post(
-            f"/candidates/{candidate}/confirm", headers={"Idempotency-Key": f"key-{candidate}"}
-        )
-        assert response.status_code == 201, response.text
-        return response.json()
+        return self.confirm(candidate, f"key-{candidate}")
+
+    def brief(self, **params) -> list[dict]:
+        response = self.get("/brief", params=params)
+        assert response.status_code == 200, response.text
+        return response.json()["lines"]
+
+    def revoke(self, note_id: str) -> None:
+        response = self.post(f"/notes/{note_id}/revoke")
+        assert response.status_code == 200, response.text
 
     def edit(self, commitment_id: str, version: object, **fields):
         return self.patch(

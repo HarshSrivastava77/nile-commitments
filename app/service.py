@@ -473,3 +473,60 @@ def _append_claims(
         )  # fmt: skip
     detail = {"version": version, "fields": list(fields), "note_id": note_id}
     store.append_change(conn, user_id, "correct", "commitment", commitment_id, detail, clock.now())
+
+
+# Brief and revoke
+
+
+def brief(db_path: str, user_id: str, on: str | None) -> dict:
+    """The confirmed commitments as they stand now. `on` only changes how timing is worded."""
+    day = parse_iso_date(on) if on is not None else clock.today()
+    with store.read_transaction(db_path) as conn:
+        claims: dict[str, list[sqlite3.Row]] = {}
+        for claim in store.live_claims(conn, user_id):
+            claims.setdefault(claim["commitment_id"], []).append(claim)
+        lines = []
+        for commitment_id, live in claims.items():
+            commitment = store.get_commitment(conn, user_id, commitment_id)
+            line = _commitment_view(conn, user_id, commitment, live)
+            due = line["fields"]["due_date"]["value"]
+            lines.append({**line, "timing": _timing(due, day), "text": _line_text(line["fields"])})
+    return {"date": day.isoformat(), "lines": lines}
+
+
+def _timing(due: str | None, day: date) -> str:
+    if due is None:
+        return "no_due_date"
+    due_day = date.fromisoformat(due)
+    if due_day == day:
+        return "due_today"
+    return "past_due" if due_day < day else "upcoming"
+
+
+def _line_text(fields: dict) -> str:
+    """A readable sentence, built from live values on every read and never stored."""
+    promisor, recipient, item, due = (fields[name]["value"] for name in FIELDS)
+    promisor = "You" if promisor == "self" else promisor
+    recipient = "you" if recipient == "self" else recipient
+    text = f"{promisor or 'Someone'} promised {recipient or 'someone'}: {item or 'unknown item'}"
+    if due is None:
+        return f"{text} (due date unknown)"
+    inferred = ", year inferred" if fields["due_date"]["inferred"] else ""
+    return f"{text} (due {due}{inferred})"
+
+
+def revoke(db_path: str, user_id: str, note_id: str) -> dict:
+    """Revoke a note for good. Safe to repeat: only the first call changes anything.
+
+    Nothing is deleted. Claims from the note stop counting because every read skips them.
+    """
+    with store.write_transaction(db_path) as conn:
+        note = _load_note(conn, user_id, note_id)
+        if note["revoked_at"] is not None:
+            return {"id": note_id, "revoked_at": note["revoked_at"]}
+        now = clock.now()
+        store.revoke_note(conn, user_id, note_id, now)
+        touched = store.bump_commitments_citing(conn, user_id, note_id)
+        detail = {"commitments": [dict(row) for row in touched]}
+        store.append_change(conn, user_id, "revoke", "note", note_id, detail, now)
+    return {"id": note_id, "revoked_at": now}
