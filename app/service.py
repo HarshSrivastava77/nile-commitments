@@ -11,7 +11,7 @@ from datetime import date
 from app import clock, store
 from app.errors import ApiError, not_found
 from app.extraction import dates, rules
-from app.schemas import ConfirmBody, parse_body
+from app.schemas import ConfirmBody, CorrectionBody, PatchBody, parse_body
 
 FIELDS = ("promisor", "recipient", "item", "due_date")
 MAX_TEXT_LENGTH = 100_000
@@ -133,11 +133,15 @@ def _interpret_sentence(text: str, noted_on: date, sentence: rules.Sentence) -> 
             if parsed:  # otherwise the date stays unknown
                 fields[name] = FieldValue(parsed[0], span, parsed[1])
         else:
-            is_self = name != "item" and quote in ("I", "me")
-            fields[name] = FieldValue("self" if is_self else quote, span)
+            fields[name] = FieldValue(_plain_value(name, quote), span)
     if sentence.kind == "correction" and not fields:
         return Finding("not_commitment", sentence.span, {}, "no_clear_date")
     return Finding(sentence.kind, sentence.span, fields, sentence.reason)
+
+
+def _plain_value(name: str, quote: str) -> str:
+    """The speaker ("I", "me") is stored as "self"; everything else stays as written."""
+    return "self" if name in ("promisor", "recipient") and quote in ("I", "me") else quote
 
 
 def extract(db_path: str, user_id: str, note_id: str) -> dict:
@@ -354,3 +358,118 @@ def _create_commitment(
     detail = {"version": 1, "candidate_id": candidate["id"], "task_id": task_id}
     store.append_change(conn, user_id, "confirm", "commitment", commitment_id, detail, now)
     return commitment_id
+
+
+def get_commitment(db_path: str, user_id: str, commitment_id: str) -> dict:
+    """One commitment, to read its version before editing."""
+    with store.read_transaction(db_path) as conn:
+        return _read_commitment(conn, user_id, commitment_id)
+
+
+# Changing fields
+
+
+def _expected_version(if_match: str | None) -> int:
+    """The version the caller read. "*" and weak tags do not say which one, so they are refused."""
+    if if_match is None:
+        raise ApiError(428, "missing_if_match", "Send the version you read in If-Match.")
+    match = re.fullmatch(r'"([0-9]{1,18})"|([0-9]{1,18})', if_match.strip())
+    if match is None:
+        raise ApiError(400, "bad_if_match", 'If-Match must look like "3".')
+    return int(match.group(1) or match.group(2))
+
+
+def _claim_next_version(
+    conn: sqlite3.Connection, user_id: str, commitment_id: str, expected_version: int
+) -> tuple[sqlite3.Row, int]:
+    """The one gate every field change goes through: ownership, live source, unchanged version.
+
+    Raising anywhere in the caller's transaction also undoes the version bump.
+    """
+    commitment = _load_commitment(conn, user_id, commitment_id)
+    origin = _load_note(conn, user_id, commitment["origin_note_id"])
+    _require_live(origin)
+    if not store.bump_version(conn, user_id, commitment_id, expected_version):
+        raise ApiError(412, "stale_version", "The commitment has changed. Read it again.")
+    return origin, expected_version + 1
+
+
+def _edit_note(raw_body: bytes) -> tuple[str, dict[str, FieldValue]]:
+    """Write a PATCH down as a note, so that typed values have a source like any other."""
+    changes = parse_body(PatchBody, raw_body).model_dump(exclude_unset=True)
+    if not changes:
+        raise ApiError(422, "invalid_body", "Name at least one field to change.")
+    text, fields = "", {}
+    for name, value in changes.items():
+        if value is None:
+            raise ApiError(422, "invalid_body", "A field cannot be set to null.")
+        check_text(value)
+        if name == "due_date":
+            parse_iso_date(value)
+        text += ("\n" if text else "") + f"{name}: "
+        span = rules.Span(len(text), len(text) + len(value))
+        fields[name] = FieldValue(_plain_value(name, value), span)
+        text += value
+    check_text(text)
+    return text, fields
+
+
+def patch_commitment(
+    db_path: str, user_id: str, commitment_id: str, if_match: str | None, raw_body: bytes
+) -> dict:
+    """Edit fields directly. A stale version changes nothing at all, not even the edit note."""
+    expected = _expected_version(if_match)
+    text, fields = _edit_note(raw_body)
+    with store.write_transaction(db_path) as conn:
+        _, version = _claim_next_version(conn, user_id, commitment_id, expected)
+        note_id = _save_note(conn, user_id, "user_edit", text, clock.today().isoformat())
+        _append_claims(conn, user_id, commitment_id, version, "edit", note_id, fields)
+        return _read_commitment(conn, user_id, commitment_id)
+
+
+def apply_correction(
+    db_path: str, user_id: str, commitment_id: str, if_match: str | None, raw_body: bytes
+) -> dict:
+    """Replace one field with what a later note says. The user picks the commitment and field."""
+    expected = _expected_version(if_match)
+    body = parse_body(CorrectionBody, raw_body)
+    with store.write_transaction(db_path) as conn:
+        origin, version = _claim_next_version(conn, user_id, commitment_id, expected)
+        candidate = store.get_candidate(conn, user_id, body.candidate_id)
+        if candidate is None:
+            raise not_found()
+        if candidate["kind"] != "correction":
+            raise ApiError(422, "not_a_correction", "That candidate is not a correction.")
+        note = _load_note(conn, user_id, candidate["note_id"])
+        _require_live(note)
+        if note["seq"] <= origin["seq"]:
+            raise ApiError(422, "not_a_later_note", "A correction must come from a later note.")
+        found = {
+            row["field"]: row for row in store.candidate_fields(conn, user_id, candidate["id"])
+        }
+        row = found.get(body.field)
+        if row is None:
+            raise ApiError(422, "field_not_in_candidate", "The correction does not change that.")
+        span = rules.Span(row["span_start"], row["span_end"])
+        fields = {body.field: FieldValue(row["value"], span, bool(row["inferred"]))}
+        _append_claims(conn, user_id, commitment_id, version, "correction", note["id"], fields)
+        return _read_commitment(conn, user_id, commitment_id)
+
+
+def _append_claims(
+    conn: sqlite3.Connection,
+    user_id: str,
+    commitment_id: str,
+    version: int,
+    origin: str,
+    note_id: str,
+    fields: dict[str, FieldValue],
+) -> None:
+    """Add new values beside the old ones, and record the change."""
+    for name, found in fields.items():
+        store.insert_claim(
+            conn, commitment_id, user_id, name, version, found.value, origin,
+            note_id, found.span.start, found.span.end, found.inferred,
+        )  # fmt: skip
+    detail = {"version": version, "fields": list(fields), "note_id": note_id}
+    store.append_change(conn, user_id, "correct", "commitment", commitment_id, detail, clock.now())

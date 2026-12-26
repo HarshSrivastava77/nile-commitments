@@ -329,3 +329,14 @@ def live_claims(
         """,
         {"user_id": user_id, "commitment_id": commitment_id},
     ).fetchall()
+
+
+def bump_version(
+    conn: sqlite3.Connection, user_id: str, commitment_id: str, expected_version: int
+) -> bool:
+    """Move to the next version, but only if nobody has moved it since the caller read it."""
+    cursor = conn.execute(
+        "UPDATE commitments SET version = version + 1 WHERE id = ? AND user_id = ? AND version = ?",
+        (commitment_id, user_id, expected_version),
+    )
+    return cursor.rowcount == 1

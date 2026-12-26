@@ -46,6 +46,27 @@ class User:
         """Store a note and return the id of its first candidate."""
         return self.extract(self.add_note(text))["candidates"][0]["id"]
 
+    def commitment(self, text: str = EXAMPLE) -> dict:
+        """Store a note and confirm its first candidate."""
+        candidate = self.candidate(text)
+        response = self.post(
+            f"/candidates/{candidate}/confirm", headers={"Idempotency-Key": f"key-{candidate}"}
+        )
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    def edit(self, commitment_id: str, version: object, **fields):
+        return self.patch(
+            f"/commitments/{commitment_id}", headers={"If-Match": str(version)}, json=fields
+        )
+
+    def correct(self, commitment_id: str, version: int, candidate_id: str, field: str):
+        return self.post(
+            f"/commitments/{commitment_id}/corrections",
+            headers={"If-Match": f'"{version}"'},
+            json={"candidate_id": candidate_id, "field": field},
+        )
+
 
 def in_parallel(count: int, action: Callable[[int], object]) -> list:
     """Run action(0..count-1) in threads that all start at the same moment."""

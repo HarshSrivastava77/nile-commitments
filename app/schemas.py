@@ -28,6 +28,22 @@ class ConfirmBody(_Request):
     due_date: StrictStr | None = None
 
 
+class PatchBody(_Request):
+    """Body of PATCH: the fields to change."""
+
+    promisor: StrictStr | None = None
+    recipient: StrictStr | None = None
+    item: StrictStr | None = None
+    due_date: StrictStr | None = None
+
+
+class CorrectionBody(_Request):
+    """Which correction to apply, and to which field."""
+
+    candidate_id: StrictStr
+    field: StrictStr
+
+
 Model = TypeVar("Model", bound=_Request)
 
 

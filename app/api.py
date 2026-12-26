@@ -69,3 +69,36 @@ def confirm(
     if replayed:
         return commitment_response(commitment, 200, {"Idempotency-Replayed": "true"})
     return commitment_response(commitment, 201)
+
+
+@router.get("/commitments/{commitment_id}")
+def get_commitment(
+    commitment_id: str, user: str = Depends(current_user), db_path: str = Depends(database)
+) -> JSONResponse:
+    return commitment_response(service.get_commitment(db_path, user, commitment_id))
+
+
+@router.patch("/commitments/{commitment_id}")
+def patch_commitment(
+    commitment_id: str,
+    user: str = Depends(current_user),
+    raw: bytes = Depends(raw_body),
+    if_match: str | None = Header(default=None),
+    db_path: str = Depends(database),
+) -> JSONResponse:
+    return commitment_response(
+        service.patch_commitment(db_path, user, commitment_id, if_match, raw)
+    )
+
+
+@router.post("/commitments/{commitment_id}/corrections")
+def apply_correction(
+    commitment_id: str,
+    user: str = Depends(current_user),
+    raw: bytes = Depends(raw_body),
+    if_match: str | None = Header(default=None),
+    db_path: str = Depends(database),
+) -> JSONResponse:
+    return commitment_response(
+        service.apply_correction(db_path, user, commitment_id, if_match, raw)
+    )
